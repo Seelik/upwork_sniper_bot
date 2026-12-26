@@ -1,171 +1,49 @@
 # Upwork Sniper Bot
 
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
-[![aiogram](https://img.shields.io/badge/aiogram-3.x-26A5E4?style=flat&logo=telegram&logoColor=white)](https://docs.aiogram.dev/)
-[![SQLite](https://img.shields.io/badge/SQLite-local-003B57?style=flat&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Groq](https://img.shields.io/badge/Groq-LLM%20API-F55036?style=flat)](https://console.groq.com/)
-[![Telegram Bot API](https://img.shields.io/badge/Telegram-Bot%20API-26A5E4?style=flat&logo=telegram&logoColor=white)](https://core.telegram.org/bots/api)
+A Telegram bot for freelancers who want to review a shortlist of jobs in English or Russian. Start a search, read the reason for each match and request an English proposal draft. You decide what to send. Marking a job as applied only updates SQLite.
 
-An **automated AI job filtering tool** for Upwork freelancers. This Telegram bot scrapes fresh job listings on demand, filters them with an LLM (Groq), tracks outcomes in SQLite, and generates English cover letters for proposals.
+![Offline demo showing four listings reduced to one match and the Telegram review options](preview.svg)
 
-![Bot UI preview](docs/ui.png)
+**Python 3.11+** / aiogram / Playwright / BeautifulSoup / SQLite / Groq API
 
----
+## Try it offline
 
-## Overview & Problem Statement
+The demo uses four synthetic listings and fixed model replies. It runs the actual keyword filter, verdict parser, duplicate check and status updates against a temporary SQLite database. No tokens, browser installation or external services are needed after installing dependencies.
 
-Freelancers on Upwork waste time refreshing search results and reading irrelevant posts. **Upwork Sniper Bot** centralizes monitoring in Telegram:
-
-1. You define a **search query** and **AI filter** (natural-language criteria).
-2. The bot fetches new jobs via **Playwright**, skips duplicates, and applies a **stop-word pre-filter**.
-3. **Groq** returns a localized verdict (`MATCHED` / `REJECTED` or Russian equivalents) with a short reason.
-4. You review **Matched**, **Rejected**, and **Applied** lists and generate **cover letters** in one tap.
-
-Search is **manual** (button-triggered)—no infinite background loops.
-
----
-
-## Tech Stack & Key Features
-
-| Category | Details |
-| --- | --- |
-| **Language** | Python 3.11+, Asyncio |
-| **Bot** | aiogram 3, Telegram Bot API |
-| **Scraping** | Playwright, BeautifulSoup |
-| **Storage** | SQLite (`jobs`, `user_prefs`) |
-| **AI** | Groq API (OpenAI-compatible chat completions) |
-| **Config** | python-dotenv (`.env`) |
-
-**Features**
-
-- Real-time Upwork search on demand  
-- AI-powered job evaluation with **EN/RU UI and localized AI reasons**  
-- English cover letters always (Upwork-ready)  
-- Smart query normalization (`OR` expansion for Upwork AND semantics)  
-- Pre-filter stop words before LLM calls  
-- Job workflow: Matched → Applied / Not a fit  
-- i18n via `locales/en.py` & `locales/ru.py`  
-
----
-
-## Quick Start Guide
-
-### 1. Clone
-
-```bash
-git clone https://github.com/Seelik/upwork_sniper_bot.git
-cd upwork_sniper_bot
-```
-
-### 2. Virtual environment
-
-```bash
-python -m venv .venv
-```
-
-**Windows (PowerShell):**
-
-```powershell
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-playwright install chromium
-```
-
-**macOS / Linux:**
-
-```bash
-source .venv/bin/activate
-pip install -r requirements.txt
-playwright install chromium
-```
-
-### 3. Configure `.env`
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env`:
-
-```env
-BOT_TOKEN=your_telegram_bot_token_here
-GROQ_API_KEY=your_groq_api_key
-```
-
-| Variable | Source |
-| --- | --- |
-| `BOT_TOKEN` | [@BotFather](https://t.me/BotFather) |
-| `GROQ_API_KEY` | [Groq Console](https://console.groq.com/) |
-
-> Never commit `.env`. It is listed in `.gitignore`.
-
-### 4. Run the bot
-
-```bash
-python bot.py
-```
-
-In Telegram: `/start` → choose **English** or **Русский** → use the reply keyboard.
-
-### 5. Development checks (optional)
-
-```bash
-pip install -r requirements-dev.txt
-ruff check bot.py ai_filter.py database.py parser.py locales tests
-python -m unittest discover -s tests -p "test_*.py" -v
-```
-
----
-
-## Project Architecture & Folder Structure
-
-```text
-Telegram Bot → Parser → DB Check → Pre-filter → Groq AI → UI
+```sh
+python -m pip install -r requirements.txt
+python demo.py
 ```
 
 ```text
-upwork_sniper_bot/
-├── .github/workflows/main.yml   # CI: lint, compile, unit tests
-├── .env.example                 # Environment template (no secrets)
-├── bot.py                       # Telegram handlers, i18n, orchestration
-├── parser.py                    # Upwork HTML scraping (Playwright + BS4)
-├── ai_filter.py                 # Groq filtering & cover letter generation
-├── database.py                  # SQLite: jobs + user language prefs
-├── locales/
-│   ├── en.py                    # English UI strings
-│   └── ru.py                    # Russian UI strings
-├── tests/
-│   └── test_ai_filter.py        # Verdict parsing unit tests
-├── requirements.txt
-├── requirements-dev.txt
-└── README.md
+Offline demo | Looking for paid Python work
+Python invoice bot     matched (Verdict: MATCHED)
+Python internship      rejected (keyword filter)
+Mobile app             rejected (Verdict: REJECTED)
+Python invoice bot     duplicate skipped
+Manual action simulated: marked #101 as applied. Nothing sent.
 ```
 
-Runtime artifacts (`jobs.db`, `.env`, `__pycache__/`) are gitignored.
+## How the bot works
 
----
+1. Set a query in Telegram and describe the jobs you want in plain language.
+2. Start a search. Playwright opens the search page and BeautifulSoup extracts titles, descriptions and links.
+3. The bot checks SQLite for known links and skips excluded keywords before calling Groq.
+4. Review matches, dismiss a listing or request a draft. The bot keeps a local record of your decisions.
 
-## CI/CD (GitHub Actions)
+## Run a private instance
 
-Workflow: [`.github/workflows/main.yml`](.github/workflows/main.yml)
+Use a virtual environment and install the dependencies above. Run `python -m playwright install chromium`. Copy `.env.example` to `.env` and set `BOT_TOKEN` and `GROQ_API_KEY` locally. Run `python bot.py` and send `/start` in Telegram.
 
-On each push/PR to `main` or `master`:
+This is a personal project built with AI coding assistance. Search settings and job records are shared across chats. There is no user access control. Use only in a trusted environment. Job details and filter criteria are sent to Groq. Keep credentials and the local database out of Git.
 
-- `compileall` syntax check  
-- **Ruff** lint  
-- **unittest** suite  
-- Optional smoke step if `BOT_TOKEN` and `GROQ_API_KEY` are set in **GitHub → Settings → Secrets and variables → Actions**
+Search runs on demand. Live results depend on page access, markup and model availability. Use only where automated access is permitted. The offline demo does not verify live integrations.
 
----
+## Local checks
 
-## Security
-
-- All secrets load from **environment variables** only.  
-- Use **`.env.example`** as the public template; keep real keys in local `.env` or GitHub Secrets for CI.  
-- Do not commit database files or tokens.  
-
----
-
-## License
-
-Use and adapt for your freelance workflow. Respect **Upwork Terms of Service** when accessing their platform.
+```sh
+python -m pip install -r requirements-dev.txt
+ruff check .
+python -m unittest discover -s tests -v
+python demo.py
+```

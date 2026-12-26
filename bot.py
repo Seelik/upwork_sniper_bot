@@ -5,28 +5,34 @@ import os
 import re
 import sqlite3
 from urllib.parse import quote_plus
+
 from aiogram import Bot, Dispatcher, F
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.types import (
-    Message,
     CallbackQuery,
-    ReplyKeyboardMarkup,
-    KeyboardButton,
-    InlineKeyboardMarkup,
     InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
 )
 from dotenv import load_dotenv
 
-from ai_filter import analyze_job_with_groq, generate_cover_letter_with_groq, is_job_matched
+from ai_filter import (
+    analyze_job_with_groq,
+    generate_cover_letter_with_groq,
+    is_job_matched,
+)
 from database import (
+    add_job,
+    get_user_language,
     init_db,
     is_job_exists,
-    add_job,
-    update_job_status,
-    get_user_language,
     set_user_language,
+    update_job_status,
 )
-from locales import t, btn, all_button_texts, SUPPORTED_LANGS
+from locales import SUPPORTED_LANGS, all_button_texts, btn, t
 from parser import parse_upwork_rss
 
 load_dotenv()
@@ -84,6 +90,7 @@ def build_upwork_rss_url(raw_query: str) -> str:
 
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 dp = Dispatcher()
 
 
@@ -210,7 +217,7 @@ async def callback_set_language(callback: CallbackQuery):
     await callback.answer(t(lang, "language_updated"))
     try:
         await callback.message.delete()
-    except Exception:
+    except TelegramAPIError:
         await callback.message.edit_reply_markup(reply_markup=None)
 
     await callback.message.answer(
@@ -454,7 +461,7 @@ async def callback_applied_job(callback: CallbackQuery):
     await callback.answer(t(lang, "applied_toast"))
     try:
         await callback.message.delete()
-    except Exception:
+    except TelegramAPIError:
         await callback.message.edit_reply_markup(reply_markup=None)
 
 
@@ -470,7 +477,7 @@ async def callback_reject_job(callback: CallbackQuery):
     await callback.answer(t(lang, "reject_toast"))
     try:
         await callback.message.delete()
-    except Exception:
+    except TelegramAPIError:
         await callback.message.edit_reply_markup(reply_markup=None)
 
 
@@ -518,7 +525,7 @@ async def main():
         raise SystemExit(t("en", "log_missing_env"))
     init_db()
     bot = Bot(token=BOT_TOKEN)
-    logging.info(t("en", "log_bot_started"))
+    logger.info(t("en", "log_bot_started"))
     await dp.start_polling(bot)
 
 

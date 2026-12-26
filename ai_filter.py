@@ -1,8 +1,8 @@
 import os
 import re
-from typing import Literal, Optional
+from typing import Literal
 
-from groq import Groq
+from groq import Groq, GroqError
 
 POSSIBLE_MODELS = [
     "qwen/qwen3.8-27b",
@@ -61,28 +61,22 @@ Reason: (one short sentence in English)
 
 
 def is_job_matched(ai_response: str, user_lang: UserLang = "ru") -> bool:
-    text = ai_response.upper()
+    """Only accept an explicit positive verdict, never a word in the reason."""
     if user_lang == "en":
-        if re.search(r"VERDICT\s*:\s*REJECTED", text):
-            return False
-        if re.search(r"VERDICT\s*:\s*MATCHED", text):
-            return True
-        if "REJECTED" in text and "MATCHED" not in text:
-            return False
-        return "MATCHED" in text and "NOT MATCHED" not in text
-
-    if "НЕ ПОДХОДИТ" in text:
-        return False
-    return "ПОДХОДИТ" in text
+        pattern = r"(?:VERDICT\s*:\s*)?MATCHED"
+    else:
+        pattern = r"(?:ВЕРДИКТ\s*:\s*)?ПОДХОДИТ"
+    first_line = ai_response.strip().partition("\n")[0].strip()
+    return re.fullmatch(pattern, first_line, re.IGNORECASE) is not None
 
 
-def _call_groq(system_prompt: str, user_prompt: str, api_key: Optional[str]) -> str:
+def _call_groq(system_prompt: str, user_prompt: str, api_key: str | None) -> str:
     token = api_key or os.getenv("GROQ_API_KEY")
     if not token:
         return "Error: GROQ_API_KEY is not set."
 
     client = Groq(api_key=token)
-    last_error = ""
+    last_error = "Empty response"
 
     for model_name in POSSIBLE_MODELS:
         try:
@@ -94,9 +88,13 @@ def _call_groq(system_prompt: str, user_prompt: str, api_key: Optional[str]) -> 
                 ],
                 temperature=0.2,
             )
-            return completion.choices[0].message.content.strip()
-        except Exception as exc:
-            last_error = str(exc)
+            if completion.choices:
+                content = completion.choices[0].message.content
+                if content and content.strip():
+                    return content.strip()
+            last_error = "Empty response"
+        except GroqError as exc:
+            last_error = type(exc).__name__
             continue
 
     return f"Groq API error (all models unavailable): {last_error}"
@@ -106,7 +104,7 @@ def analyze_job_with_groq(
     title: str,
     description: str,
     user_filters: str,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
     user_lang: UserLang = "ru",
 ) -> str:
     """Filter/evaluate a job; verdict and reason follow user_lang (en or ru)."""
@@ -117,7 +115,7 @@ def analyze_job_with_groq(
 def generate_cover_letter_with_groq(
     title: str,
     job_context: str,
-    api_key: Optional[str] = None,
+    api_key: str | None = None,
 ) -> str:
     """Cover letters are always generated in English for Upwork proposals."""
     system_prompt = (

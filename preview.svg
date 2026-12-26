@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="424" viewBox="0 0 1000 424" role="img" aria-labelledby="title desc">
+<title id="title">Offline demo of job screening</title>
+<desc id="desc">Four sample listings yield one paid Python job after filtering and deduplication. The user can request a draft or record a decision.</desc>
+<rect width="1000" height="424" rx="20" fill="#101c2c"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#f3f8ff">
+<text x="34" y="46" font-size="16" font-weight="bold" letter-spacing="2" fill="#7cdcca">OFFLINE DEMO  /  SAMPLE DATA</text>
+<text x="34" y="95" font-weight="bold" font-size="32">Paid Python work</text>
+<text x="34" y="129" font-size="20" fill="#adc2d7">4 listings reviewed, 1 match</text>
+<g stroke="#2b4057"><path d="M34 157H457 M34 215H457 M34 273H457 M34 331H457"/></g>
+<g font-size="20">
+<text x="34" y="194">Python invoice bot</text>
+<text x="34" y="252">Python internship</text>
+<text x="34" y="310">Mobile app</text>
+<text x="34" y="368">Python invoice bot</text>
+<g text-anchor="end" x="457" fill="#b9c9de">
+<text x="457" y="194" fill="#7cdcca" font-weight="bold">Matched</text>
+<text x="457" y="252">Unpaid</text>
+<text x="457" y="310">Swift only</text>
+<text x="457" y="368">Duplicate</text>
+</g></g>
+<rect x="495" y="30" width="475" height="364" rx="18" fill="#20354b"/>
+<circle cx="529" cy="65" r="7" fill="#7cdcca"/>
+<text x="547" y="71" font-size="16" letter-spacing="1.5" font-weight="bold" fill="#7cdcca">REVIEW IN TELEGRAM</text>
+<text x="520" y="122" font-size="28" font-weight="bold">Python invoice bot</text>
+<text x="520" y="162" font-size="21">Paid Telegram integration</text>
+<text x="520" y="201" font-size="18" fill="#b7cde0">Sample verdict: MATCHED</text>
+<g fill="#324f6b"><rect x="518" y="228" width="174" height="56" rx="9"/><rect x="702" y="228" width="244" height="56" rx="9"/><rect x="518" y="294" width="174" height="56" rx="9"/><rect x="702" y="294" width="244" height="56" rx="9"/></g>
+<g text-anchor="middle" font-size="19" font-weight="bold">
+<text x="605" y="263">View job</text><text x="824" y="263">Generate Cover Letter</text>
+<text x="605" y="329">Mark Applied</text><text x="824" y="329">Not a Fit</text></g>
+<text x="732" y="378" text-anchor="middle" font-size="16" fill="#b7cde0">Illustration of the controls. No proposal sent.</text>
+</g></svg>

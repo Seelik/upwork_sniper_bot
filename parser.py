@@ -1,8 +1,9 @@
 import asyncio
 import logging
+
 from bs4 import BeautifulSoup
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
-from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,6 @@ def _safe_err(exc: BaseException) -> str:
 async def _launch_browser(playwright):
     launch_args = {
         "headless": True,
-        "args": ["--disable-blink-features=AutomationControlled"],
     }
     last_error = None
     for channel in (None, "msedge", "chrome"):
@@ -22,13 +22,13 @@ async def _launch_browser(playwright):
             if channel is None:
                 return await playwright.chromium.launch(**launch_args)
             return await playwright.chromium.launch(channel=channel, **launch_args)
-        except Exception as exc:
+        except (PlaywrightError, OSError) as exc:
             last_error = exc
             logger.warning("Browser launch failed (%s): %s", channel or "bundled", _safe_err(exc))
     raise RuntimeError(f"Could not launch browser: {_safe_err(last_error)}")
 
 
-async def parse_upwork_rss(rss_url: str) -> List[Dict[str, str]]:
+async def parse_upwork_rss(rss_url: str) -> list[dict[str, str]]:
     """Надежный парсер Upwork через HTML-страницу поиска с эмуляцией реального браузера."""
     jobs = []
     # Превращаем RSS-ссылку в обычный URL поиска
@@ -36,14 +36,8 @@ async def parse_upwork_rss(rss_url: str) -> List[Dict[str, str]]:
 
     try:
         async with async_playwright() as p:
-            # Запускаем браузер с аргументами, чтобы обходить защиту Cloudflare
             browser = await _launch_browser(p)
             context = await browser.new_context(
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/122.0.0.0 Safari/537.36"
-                ),
                 viewport={"width": 1280, "height": 800}
             )
             page = await context.new_page()
@@ -59,7 +53,7 @@ async def parse_upwork_rss(rss_url: str) -> List[Dict[str, str]]:
                     "article, section.up-card-section, div.job-tile, [data-test='JobTile'], a[data-test='job-title']",
                     timeout=15000,
                 )
-            except Exception as e:
+            except PlaywrightError as e:
                 logger.warning("Job cards did not load in time: %s", _safe_err(e))
 
             html_content = await page.content()
@@ -123,7 +117,7 @@ async def parse_upwork_rss(rss_url: str) -> List[Dict[str, str]]:
             jobs = list(unique_jobs)
             logger.info("Unique jobs total: %s", len(jobs))
 
-    except Exception as e:
+    except (PlaywrightError, OSError, RuntimeError) as e:
         logger.error("Upwork HTML parse failed: %s", _safe_err(e))
 
     return jobs

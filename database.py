@@ -1,5 +1,6 @@
 import sqlite3
 
+
 def init_db():
     """Инициализирует базу данных и создает таблицу с полной структурой."""
     conn = sqlite3.connect("jobs.db")
