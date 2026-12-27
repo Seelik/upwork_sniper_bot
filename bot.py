@@ -33,7 +33,7 @@ from database import (
     update_job_status,
 )
 from locales import SUPPORTED_LANGS, all_button_texts, btn, t
-from parser import parse_upwork_rss
+from parser import SearchUnavailable, parse_upwork_rss, remote_jobs
 
 load_dotenv()
 
@@ -129,21 +129,14 @@ def get_language_inline_keyboard() -> InlineKeyboardMarkup:
 
 
 def get_main_keyboard(lang: str) -> ReplyKeyboardMarkup:
+    rows = (
+        ("start_search", "settings"),
+        ("change_query", "change_filter"),
+        ("matched", "rejected"),
+        ("applied", "language"),
+    )
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=btn(lang, "start_search"))],
-            [
-                KeyboardButton(text=btn(lang, "matched")),
-                KeyboardButton(text=btn(lang, "rejected")),
-            ],
-            [KeyboardButton(text=btn(lang, "applied"))],
-            [KeyboardButton(text=btn(lang, "settings"))],
-            [
-                KeyboardButton(text=btn(lang, "change_query")),
-                KeyboardButton(text=btn(lang, "change_filter")),
-            ],
-            [KeyboardButton(text=btn(lang, "language"))],
-        ],
+        keyboard=[[KeyboardButton(text=btn(lang, key)) for key in row] for row in rows],
         resize_keyboard=True,
     )
 
@@ -192,6 +185,7 @@ def get_matched_job_keyboard(link: str, job_id: str, lang: str) -> InlineKeyboar
 async def cmd_start(message: Message):
     init_db()
     uid = message.from_user.id
+    user_states.pop(uid, None)
     lang = get_user_language(uid)
     if lang is None:
         await message.answer(
@@ -236,17 +230,20 @@ async def btn_change_language(message: Message):
     )
 
 
+@dp.message(Command("settings"))
 @dp.message(F.text.in_(all_button_texts("settings")))
 async def btn_show_settings(message: Message):
+    user_states.pop(message.from_user.id, None)
     lang = user_lang(message.from_user.id)
     text = (
         f"{t(lang, 'settings_title')}\n\n"
         f"{t(lang, 'settings_query')} `{user_settings['query']}`\n\n"
         f"{t(lang, 'settings_filter')} `{user_settings['filters']}`"
     )
-    await message.answer(text, parse_mode="Markdown")
+    await message.answer(text, parse_mode="Markdown", reply_markup=get_main_keyboard(lang))
 
 
+@dp.message(Command("query"))
 @dp.message(F.text.in_(all_button_texts("change_query")))
 async def btn_change_query(message: Message):
     lang = user_lang(message.from_user.id)
@@ -254,6 +251,7 @@ async def btn_change_query(message: Message):
     await message.answer(t(lang, "prompt_new_query"), parse_mode="Markdown")
 
 
+@dp.message(Command("filter"))
 @dp.message(F.text.in_(all_button_texts("change_filter")))
 async def btn_change_filter(message: Message):
     lang = user_lang(message.from_user.id)
@@ -348,6 +346,40 @@ async def btn_show_applied(message: Message):
         )
 
 
+@dp.message(Command("remote"))
+async def show_remote(message: Message):
+    en = user_lang(message.from_user.id) == "en"
+    try:
+        rows = await asyncio.to_thread(remote_jobs, build_upwork_search_query(user_settings["query"]))
+    except SearchUnavailable:
+        await message.answer("Remotive is unavailable. Try later." if en else "Remotive недоступен. Попробуй позже.")
+        return
+    if not rows:
+        await message.answer("No Remotive matches. Try /query." if en else "В Remotive нет совпадений. Измени /query.")
+        return
+    for job in rows:
+        await message.answer(
+            f"Remotive · {str(job.get('publication_date', ''))[:10]}\n"
+            f"{job.get('title', '')} · {job.get('company_name', '')}\n"
+            f"{job.get('candidate_required_location') or '—'}\n{job['url']}",
+            disable_web_page_preview=True,
+        )
+
+
+@dp.message(Command("review"))
+async def review_post(message: Message):
+    lang = user_lang(message.from_user.id)
+    data = message.text.split(maxsplit=1)
+    if len(data) < 2:
+        await message.answer("Use /review followed by the job text. Omit private details." if lang == "en"
+                             else "Напиши /review и текст вакансии одним сообщением без личных данных.")
+        return
+    body = data[1].strip()
+    verdict = await asyncio.to_thread(analyze_job_with_groq, body.splitlines()[0][:120], body,
+                                      user_settings["filters"], GROQ_API_KEY, lang)
+    await message.answer(verdict[:4000])
+
+
 @dp.message(F.text.in_(all_button_texts("start_search")))
 async def cmd_hunt(message: Message):
     lang = user_lang(message.from_user.id)
@@ -363,15 +395,29 @@ async def cmd_hunt(message: Message):
     status_msg = await message.answer(status_text, parse_mode="Markdown")
 
     init_db()
-    jobs = await parse_upwork_rss(rss_url)
-
+    try:
+        jobs = await parse_upwork_rss(rss_url)
+    except SearchUnavailable as exc:
+        en = lang == "en"
+        reasons = {
+            "access": ("Upwork requires browser access.", "Upwork ограничил автоматический доступ."),
+            "layout": ("Could not read the Upwork page.", "Не удалось прочитать страницу Upwork."),
+            "network": ("Could not load Upwork.", "Не удалось загрузить Upwork."),
+        }
+        note = reasons[str(exc)][0 if en else 1]
+        tip = ("Use /review followed by the job text for AI feedback. /remote searches Remotive by keyword."
+               if en else "Отправь /review и текст вакансии для оценки ИИ. /remote ищет по ключевым словам в Remotive.")
+        button = InlineKeyboardButton(text="Upwork ↗", url=rss_url.replace("/jobs/rss?", "/jobs/?"))
+        await status_msg.edit_text(note + "\n\n" + tip, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
+        return
     if not jobs:
-        await status_msg.edit_text(t(lang, "hunt_failed"), parse_mode="Markdown")
+        await status_msg.edit_text("No jobs found. Try /query." if lang == "en" else "Нет вакансий. Измени /query.")
         return
 
     new_jobs_count = 0
     matched_jobs_count = 0
     skipped_by_prefilter = 0
+    failed = 0
 
     for job in jobs:
         job_id = job["id"]
@@ -405,6 +451,9 @@ async def cmd_hunt(message: Message):
             user_lang=lang,
         )
 
+        if ai_response.startswith(("Groq API error", "Error:")):
+            failed += 1
+            continue
         is_matched = is_job_matched(ai_response, user_lang=lang)
         status_str = "matched" if is_matched else "rejected"
         add_job(job_id, title, link, job["published_at"], status_str, ai_response, description)
@@ -419,7 +468,7 @@ async def cmd_hunt(message: Message):
         f"{t(lang, 'hunt_done_new', count=new_jobs_count)}\n"
         f"{t(lang, 'hunt_done_prefilter', count=skipped_by_prefilter)}\n"
         f"{t(lang, 'hunt_done_matched', count=matched_jobs_count)}\n\n"
-        f"{t(lang, 'hunt_done_footer')}",
+        f"{t(lang, 'hunt_done_footer')}" + (f"\nAI unavailable: {failed}" if failed else ""),
         parse_mode="Markdown",
     )
 

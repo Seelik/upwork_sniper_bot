@@ -1,6 +1,10 @@
-import asyncio
 import logging
+import re
+import threading
+import time
+from urllib.parse import urlsplit
 
+import requests
 from bs4 import BeautifulSoup
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -28,6 +32,19 @@ async def _launch_browser(playwright):
     raise RuntimeError(f"Could not launch browser: {_safe_err(last_error)}")
 
 
+class SearchUnavailable(Exception):
+    """The source did not return a readable result page."""
+
+
+def check_page(status: int, title: str, url: str) -> None:
+    if status in (401, 403, 429) or "/login" in url or any(
+        term in title.lower() for term in ("just a moment", "cloudflare", "access denied", "log in")
+    ):
+        raise SearchUnavailable("access")
+    if status >= 400:
+        raise SearchUnavailable("network")
+
+
 async def parse_upwork_rss(rss_url: str) -> list[dict[str, str]]:
     """Надежный парсер Upwork через HTML-страницу поиска с эмуляцией реального браузера."""
     jobs = []
@@ -42,82 +59,87 @@ async def parse_upwork_rss(rss_url: str) -> list[dict[str, str]]:
             )
             page = await context.new_page()
 
-            logger.info("Opening Upwork search: %s", search_url)
             try:
-                await page.goto(search_url, timeout=45000, wait_until="domcontentloaded")
-                await asyncio.sleep(3)
-                await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                await asyncio.sleep(2)
-
-                await page.wait_for_selector(
-                    "article, section.up-card-section, div.job-tile, [data-test='JobTile'], a[data-test='job-title']",
-                    timeout=15000,
-                )
-            except PlaywrightError as e:
-                logger.warning("Job cards did not load in time: %s", _safe_err(e))
-
-            html_content = await page.content()
-            await browser.close()
+                response = await page.goto(search_url, timeout=30000, wait_until="domcontentloaded")
+                check_page(response.status if response else 0, await page.title(), page.url)
+                try:
+                    await page.wait_for_selector(
+                        "a[href*='/jobs/~'], a[href*='/freelance-jobs/apply/'], "
+                        "a[data-test='job-title'], [data-test='no-results']",
+                        timeout=12000,
+                    )
+                except PlaywrightError:
+                    check_page(0, await page.title(), page.url)
+                html_content = await page.content()
+            finally:
+                await browser.close()
 
             soup = BeautifulSoup(html_content, "html.parser")
 
-            # Ищем карточки по всем возможным актуальным селекторам Upwork
-            job_cards = soup.select("article, section.up-card-section, div.job-tile, [data-test='JobTile']")
-            logger.info("Job cards found: %s", len(job_cards))
-
-            if not job_cards:
-                title_links = soup.select("a[data-test='job-title'], h2 a.job-title-link, h2 a")
-                for title_elem in title_links:
-                    title = title_elem.get_text(strip=True)
-                    href = title_elem.get("href", "")
-                    if not href or len(title) <= 3:
-                        continue
-                    link = "https://www.upwork.com" + href if href.startswith("/") else href
-                    jobs.append({
-                        "id": link,
-                        "title": title,
-                        "link": link,
-                        "published_at": "Just now",
-                        "description": title,
-                    })
-                unique_jobs = {job["link"]: job for job in jobs}.values()
-                jobs = list(unique_jobs)
-                logger.info("Unique jobs from title links: %s", len(jobs))
-                return jobs
-
-            for card in job_cards:
-                title_elem = card.select_one(
-                    "h2 a, a.job-title-link, h3 a, a[data-test='job-title'], [data-test='UpLink']"
+            for anchor in soup.select("a[href]"):
+                href = anchor["href"].strip()
+                if href.startswith("/") and not href.startswith("//"):
+                    href = "https://www.upwork.com" + href
+                parts = urlsplit(href)
+                if parts.scheme != "https" or parts.netloc not in {"www.upwork.com", "upwork.com"}:
+                    continue
+                if not parts.path.startswith(("/jobs/~", "/freelance-jobs/apply/", "/nx/jobs/~")):
+                    continue
+                title = anchor.get_text(" ", strip=True)
+                if len(title) < 4:
+                    continue
+                card = anchor.find_parent(["article", "section"]) or anchor.find_parent(
+                    attrs={"data-test": "JobTile"}
                 )
-                desc_elem = card.select_one(
-                    "[data-test='job-description-text'], [data-test='JobTileDescription'], div.job-description, p.mb-0"
-                )
+                desc = card.select_one(
+                    "[data-test='job-description-text'], [data-test='JobTileDescription'], "
+                    "div.job-description, p.mb-0"
+                ) if card else None
+                link = "https://www.upwork.com" + parts.path
+                jobs.append({"id": link, "link": link, "title": title, "published_at": "",
+                                 "description": desc.get_text(" ", strip=True) if desc else title})
+            if not jobs and not soup.select_one("[data-test='no-results']") and not re.search(
+                r"no (jobs|results) found|we couldn't find any jobs", soup.get_text(" ", strip=True), re.IGNORECASE
+            ):
+                raise SearchUnavailable("layout")
+    except (PlaywrightError, OSError, RuntimeError, ValueError) as exc:
+        raise SearchUnavailable("network") from exc
+    return list({job["link"]: job for job in jobs}.values())
 
-                if title_elem:
-                    title = title_elem.get_text(strip=True)
-                    href = title_elem.get("href", "")
-                    link = "https://www.upwork.com" + href if href.startswith("/") else href
-                    
-                    if desc_elem:
-                        description = desc_elem.get_text(separator=" ", strip=True)
-                    else:
-                        description = title
 
-                    # Фильтруем пустые или системные заглушки
-                    if len(title) > 3:
-                        jobs.append({
-                            "id": link,
-                            "title": title,
-                            "link": link,
-                            "published_at": "Just now",
-                            "description": description,
-                        })
+_feed_lock = threading.Lock()
+_feed = []
+_refresh = 0.0
 
-            unique_jobs = {job["link"]: job for job in jobs}.values()
-            jobs = list(unique_jobs)
-            logger.info("Unique jobs total: %s", len(jobs))
 
-    except (PlaywrightError, OSError, RuntimeError) as e:
-        logger.error("Upwork HTML parse failed: %s", _safe_err(e))
-
-    return jobs
+def remote_jobs(query: str) -> list[dict]:
+    """Fetch a public feed at most once per six hours and match terms locally."""
+    global _refresh
+    with _feed_lock:
+        if time.monotonic() >= _refresh:
+            _refresh = time.monotonic() + 120
+            try:
+                response = requests.get("https://remotive.com/api/remote-jobs", timeout=12)
+                response.raise_for_status()
+                jobs = response.json()["jobs"]
+                if not isinstance(jobs, list):
+                    raise TypeError("Invalid feed")
+                _feed[:] = [j for j in jobs if isinstance(j, dict) and
+                            str(j.get("url")).startswith("https://remotive.com/remote-jobs/")]
+                _refresh = time.monotonic() + 21600
+            except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+                _refresh = time.monotonic() + 120
+                _feed.clear()
+                raise SearchUnavailable("feed") from exc
+        if not _feed:
+            raise SearchUnavailable("feed")
+        rows = _feed.copy()
+    groups = [[term.strip(' "') for term in part.split(" and ") if term.strip(' "')]
+              for part in query.casefold().split(" or ")]
+    results = []
+    for job in rows:
+        body = BeautifulSoup(str(job.get("description", "")), "html.parser").get_text(" ", strip=True)
+        text = f"{job.get('title')} {job.get('tags')} {body}".casefold()
+        if any(group and all(word in text for word in group) for group in groups):
+            results.append(job)
+    return results[:5]

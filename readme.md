@@ -2,7 +2,18 @@
 
 A Telegram bot for freelancers who want to review a shortlist of jobs in English or Russian. Start a search, read the reason for each match and request an English proposal draft. You decide what to send. Marking a job as applied only updates SQLite.
 
-![Offline demo showing four listings reduced to one match and the Telegram review options](preview.svg)
+[![Four screenshots of the Telegram bot](Upwork-Sniper-Bot.png)](Upwork-Sniper-Bot.png)
+
+[Main menu](01-menu.png) · [Search settings](02-settings.png) · [Saved job](03-job.png) · [Draft proposal](04-draft.png)
+
+The screenshots show a previously saved listing. The applied status is a local tracking label.
+
+## Search options
+
+- Use `/query`, `/filter` and `/settings` to configure the current session.
+- **Start Search** checks Upwork. If access is restricted, open the search link in your browser. The bot does not bypass access controls.
+- Send `/review` and a job description in one message for a one-off AI assessment. Omit confidential details. This sends the text to Groq and does not change saved jobs.
+- `/remote` shows up to five keyword matches from [Remotive](https://remotive.com/). Its public feed is delayed by 24 hours and cached locally for six hours. This separate search does not use AI or save listings. Check location and eligibility on the original posting.
 
 **Python 3.11+** / aiogram / Playwright / BeautifulSoup / SQLite / Groq API
 
